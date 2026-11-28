@@ -31,7 +31,7 @@ class NectarCAMR0Corrections(TelescopeComponent):
     calibration_path = Path(
         default_value=resource_filename(
             'ctapipe_io_nectarcam',
-            'resources/calibrationfile_run3255_pedrun3255_gainrun3155_ctapipe018.hdf5'
+            'resources/calibrationfile_run3255_pedrun3255_gainrun3155_ctapipe018_withtel2.hdf5'
         ),
         exists=True, directory_ok=False, allow_none=True,
         help='Path to calibration file',
