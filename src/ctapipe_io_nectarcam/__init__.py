@@ -432,6 +432,29 @@ def read_pulse_shapes():
     return daq_time_per_sample, pulse_shape_time_step, data[:, 1:].T
 
 
+class LazyUnixTaiTime:
+    """
+    Defer the astropy Time creation until the timestamp is actually used.
+    Stores only the raw UNIX-TAI nanoseconds and builds the Time object on
+    first attribute access, caching it for subsequent accesses.
+    """
+
+    def __init__(self, unix_tai_ns):
+        self._unix_tai_ns = unix_tai_ns
+        self._time = None
+
+    def _resolve(self):
+        if self._time is None:
+            self._time = time_from_unix_tai_ns(self._unix_tai_ns)
+        return self._time
+
+    def __getattr__(self, name):
+        return getattr(self._resolve(), name)
+
+    def __array__(self, dtype=None):
+        return np.asarray(self._resolve(), dtype=dtype)
+
+
 def time_from_unix_tai_ns(unix_tai_ns):
     """
     Create an astropy Time instance from a unix time tai timestamp in ns.
@@ -1041,10 +1064,11 @@ class NectarCAMEventSource(EventSource):
         ucts_available = nectarcam.evt.extdevices_presence & 2
 
         # fill trigger time using UCTS timestamp
+        # deferred: the astropy Time object is only built when the timestamp
+        # is actually read (LazyUnixTaiTime), so events that never use the
+        # trigger time pay no conversion cost.
         trigger = array_event.trigger
-        trigger_time = nectarcam.evt.ucts_timestamp
-        trigger_time = time_from_unix_tai_ns(trigger_time)
-        trigger.time = trigger_time
+        trigger.time = LazyUnixTaiTime(nectarcam.evt.ucts_timestamp)
         trigger.tels_with_trigger = [tel_id]
         trigger.tel[tel_id].time = trigger.time
 
