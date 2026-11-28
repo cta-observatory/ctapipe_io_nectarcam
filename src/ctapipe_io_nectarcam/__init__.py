@@ -417,7 +417,9 @@ def read_pulse_shapes():
     )
 
     data = np.genfromtxt(infilename, dtype="float", comments="#")
-    Provenance().add_input_file(infilename, role="PulseShapes")
+    # the pulse-shape template is a plain text file with no sidecar metadata;
+    # skip reading reference metadata to avoid a MissingReferenceMetadata warning
+    Provenance().add_input_file(infilename, role="PulseShapes", add_meta=False)
     pulse_shape_time_step = (
         0.125 * u.ns
     )  # file specific, change if model file is changed
