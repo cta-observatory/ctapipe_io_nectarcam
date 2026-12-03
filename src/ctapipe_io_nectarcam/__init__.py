@@ -1201,9 +1201,7 @@ class NectarCAMEventSource(EventSource):
             ("feb_ts2_pps", "ts2_pps"),
         ):
             ts2 = unpacked_feb[field].astype(np.int16)
-            event_container[name][module_ids] = np.where(
-                ts2 & 0x80, ts2 - 256, ts2
-            )
+            event_container[name][module_ids] = np.where(ts2 & 0x80, ts2 - 256, ts2)
 
         if has_trigger_pattern:
             n_patterns = 4
