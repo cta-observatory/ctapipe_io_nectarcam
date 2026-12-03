@@ -1223,7 +1223,12 @@ class NectarCAMEventSource(EventSource):
             event_container.trigger_pattern = trigger_pattern
 
         # Unpack native charge
-        if len(nectarcam_data.charges_gain1) > 0:
+        # For very old runs (e.g Adlershof) the DAQ never stored native charge, in which
+        # case charges_gain1/charges_gain2 are None rather than an empty buffer.
+        if (
+            nectarcam_data.charges_gain1 is not None
+            and len(nectarcam_data.charges_gain1) > 0
+        ):
             event_container.native_charge = np.zeros(
                 shape=(N_GAINS, N_PIXELS), dtype=np.uint16
             )
