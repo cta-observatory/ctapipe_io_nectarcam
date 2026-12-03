@@ -177,7 +177,9 @@ def convert_to_pe(waveform, calibration, selected_gain_channel):
         waveform -= calibration.pedestal_per_sample
         waveform *= calibration.dc_to_pe[:, :, np.newaxis]
     else:
-        waveform = waveform - calibration.pedestal_per_sample[selected_gain_channel]
+        waveform = waveform - calibration.pedestal_per_sample[
+            selected_gain_channel, PIXEL_INDEX
+        ]
         waveform *= calibration.dc_to_pe[selected_gain_channel, PIXEL_INDEX, np.newaxis]
 
 
