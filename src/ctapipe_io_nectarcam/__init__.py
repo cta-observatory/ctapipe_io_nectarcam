@@ -8,7 +8,6 @@ Needs protozfits v1.5.0 from github.com/cta-sst-1m/protozfitsreader
 import glob
 import os
 import re
-import struct
 from collections.abc import Iterable
 from enum import IntFlag, auto
 
@@ -418,7 +417,9 @@ def read_pulse_shapes():
     )
 
     data = np.genfromtxt(infilename, dtype="float", comments="#")
-    Provenance().add_input_file(infilename, role="PulseShapes")
+    # the pulse-shape template is a plain text file with no sidecar metadata;
+    # skip reading reference metadata to avoid a MissingReferenceMetadata warning
+    Provenance().add_input_file(infilename, role="PulseShapes", add_meta=False)
     pulse_shape_time_step = (
         0.125 * u.ns
     )  # file specific, change if model file is changed
@@ -431,6 +432,29 @@ def read_pulse_shapes():
     # Note we have to transpose the pulse shapes array to provide what ctapipe
     # expects:
     return daq_time_per_sample, pulse_shape_time_step, data[:, 1:].T
+
+
+class LazyUnixTaiTime:
+    """
+    Defer the astropy Time creation until the timestamp is actually used.
+    Stores only the raw UNIX-TAI nanoseconds and builds the Time object on
+    first attribute access, caching it for subsequent accesses.
+    """
+
+    def __init__(self, unix_tai_ns):
+        self._unix_tai_ns = unix_tai_ns
+        self._time = None
+
+    def _resolve(self):
+        if self._time is None:
+            self._time = time_from_unix_tai_ns(self._unix_tai_ns)
+        return self._time
+
+    def __getattr__(self, name):
+        return getattr(self._resolve(), name)
+
+    def __array__(self, dtype=None):
+        return np.asarray(self._resolve(), dtype=dtype)
 
 
 def time_from_unix_tai_ns(unix_tai_ns):
@@ -1042,10 +1066,11 @@ class NectarCAMEventSource(EventSource):
         ucts_available = nectarcam.evt.extdevices_presence & 2
 
         # fill trigger time using UCTS timestamp
+        # deferred: the astropy Time object is only built when the timestamp
+        # is actually read (LazyUnixTaiTime), so events that never use the
+        # trigger time pay no conversion cost.
         trigger = array_event.trigger
-        trigger_time = nectarcam.evt.ucts_timestamp
-        trigger_time = time_from_unix_tai_ns(trigger_time)
-        trigger.time = trigger_time
+        trigger.time = LazyUnixTaiTime(nectarcam.evt.ucts_timestamp)
         trigger.tels_with_trigger = [tel_id]
         trigger.tel[tel_id].time = trigger.time
 
@@ -1106,12 +1131,42 @@ class NectarCAMEventSource(EventSource):
         )
         # VIM NOTES> There is in v6 the num_modules per event... Use this one ?
 
-        # Remain compatible with data before addition of trigger pattern
-        module_fmt = "IHHIBBBBBBBB" if bytes_per_module > 16 else "IHHIBBBB"
-        n_fields = len(module_fmt)
-        rec_fmt = "=" + module_fmt * self.nectarcam_service.num_modules
-        # Unpack
-        unpacked_feb = struct.unpack(rec_fmt, nectarcam_data.counters)
+        # Remain compatible with data before addition of trigger pattern.
+        # View the raw bytes as a structured array (one row per module) instead of
+        # building a large tuple of Python ints with struct.unpack.
+        has_trigger_pattern = bytes_per_module > 16
+        module_ids = np.asarray(self.nectarcam_service.module_ids)
+
+        if has_trigger_pattern:
+            feb_dtype = np.dtype(
+                [
+                    ("abs_event_id", "<u4"),
+                    ("pps_cnt", "<u2"),
+                    ("event_id", "<u2"),
+                    ("ts1", "<u4"),
+                    ("ts2_trig", "u1"),
+                    ("ts2_pps", "u1"),
+                    ("_pad", "V2"),
+                    ("trigger_pattern", "u1", (4,)),
+                ]
+            )
+        else:
+            feb_dtype = np.dtype(
+                [
+                    ("abs_event_id", "<u4"),
+                    ("pps_cnt", "<u2"),
+                    ("event_id", "<u2"),
+                    ("ts1", "<u4"),
+                    ("ts2_trig", "u1"),
+                    ("ts2_pps", "u1"),
+                    ("_pad", "V2"),
+                ]
+            )
+        unpacked_feb = np.frombuffer(
+            np.ascontiguousarray(nectarcam_data.counters),
+            dtype=feb_dtype,
+            count=self.nectarcam_service.num_modules,
+        )
 
         # Initialize field containers
         n_camera_modules = N_PIXELS // 7
@@ -1131,66 +1186,60 @@ class NectarCAMEventSource(EventSource):
         event_container.feb_ts2_pps = np.zeros(
             shape=(n_camera_modules,), dtype=np.int16
         )
-        if bytes_per_module > 16:
-            n_patterns = 4
-            event_container.trigger_pattern = np.zeros(
-                shape=(n_patterns, N_PIXELS), dtype=bool
-            )
 
         # Unpack absolute event ID
-        event_container.feb_abs_event_id[
-            self.nectarcam_service.module_ids
-        ] = unpacked_feb[0::n_fields]
+        event_container.feb_abs_event_id[module_ids] = unpacked_feb["abs_event_id"]
         # Unpack PPS counter
-        event_container.feb_pps_cnt[self.nectarcam_service.module_ids] = unpacked_feb[
-            1::n_fields
-        ]
+        event_container.feb_pps_cnt[module_ids] = unpacked_feb["pps_cnt"]
         # Unpack relative event ID
-        event_container.feb_event_id[self.nectarcam_service.module_ids] = unpacked_feb[
-            2::n_fields
-        ]
+        event_container.feb_event_id[module_ids] = unpacked_feb["event_id"]
         # Unpack TS1 counter
-        event_container.feb_ts1[self.nectarcam_service.module_ids] = unpacked_feb[
-            3::n_fields
-        ]
-        # Unpack TS2 counters
-        ts2_decimal = lambda bits: (bits - (1 << 8) if bits & 0x80 != 0 else bits)
-        ts2_decimal_vec = np.vectorize(ts2_decimal)
-        event_container.feb_ts2_trig[
-            self.nectarcam_service.module_ids
-        ] = ts2_decimal_vec(unpacked_feb[4::n_fields])
-        event_container.feb_ts2_pps[
-            self.nectarcam_service.module_ids
-        ] = ts2_decimal_vec(unpacked_feb[5::n_fields])
-        # Loop over modules
-        for module_idx, module_id in enumerate(self.nectarcam_service.module_ids):
-            offset = module_id * 7
-            if bytes_per_module > 16:
-                field_id = 8
-                # Decode trigger pattern
-                for pattern_id in range(n_patterns):
-                    value = unpacked_feb[n_fields * module_idx + field_id + pattern_id]
-                    module_pattern = [
-                        int(digit) for digit in reversed(bin(value)[2:].zfill(7))
-                    ]
-                    event_container.trigger_pattern[
-                        pattern_id, offset : offset + 7
-                    ] = module_pattern
+        event_container.feb_ts1[module_ids] = unpacked_feb["ts1"]
+        # Unpack TS2 counters (8-bit two's complement, sign-extended into int16)
+        for name, field in (
+            ("feb_ts2_trig", "ts2_trig"),
+            ("feb_ts2_pps", "ts2_pps"),
+        ):
+            ts2 = unpacked_feb[field].astype(np.int16)
+            event_container[name][module_ids] = np.where(ts2 & 0x80, ts2 - 256, ts2)
+
+        if has_trigger_pattern:
+            n_patterns = 4
+            trigger_pattern = np.zeros(shape=(n_patterns, N_PIXELS), dtype=bool)
+            # Decode trigger pattern: for each module, the 4 trigger bytes hold the
+            # L0 trigger of the 7 pixels of the module (bit i <-> pixel i of module).
+            # np.unpackbits gives one bit per element (LSB first); keep the 7 pixel
+            # bits and scatter them into the full camera array.
+            bits = np.unpackbits(
+                unpacked_feb["trigger_pattern"][..., None],
+                axis=2,
+                bitorder="little",
+            )[..., :7]
+            pixel_ids = (module_ids[:, None] * 7) + np.arange(7)[None, :]
+            for pattern_id in range(n_patterns):
+                trigger_pattern[pattern_id][pixel_ids] = bits[:, pattern_id, :]
+            event_container.trigger_pattern = trigger_pattern
 
         # Unpack native charge
-        if len(nectarcam_data.charges_gain1) > 0:
+        # For very old runs (e.g Adlershof) the DAQ never stored native charge, in which
+        # case charges_gain1/charges_gain2 are None rather than an empty buffer.
+        if (
+            nectarcam_data.charges_gain1 is not None
+            and len(nectarcam_data.charges_gain1) > 0
+        ):
             event_container.native_charge = np.zeros(
                 shape=(N_GAINS, N_PIXELS), dtype=np.uint16
             )
-            rec_fmt = "=" + "H" * self.nectarcam_service.num_pixels
 
             for gain_id in range(N_GAINS):
-                unpacked_charge = struct.unpack(
-                    rec_fmt, getattr(nectarcam_data, f"charges_gain{gain_id + 1}")
+                charges = np.ascontiguousarray(
+                    getattr(nectarcam_data, f"charges_gain{gain_id + 1}")
                 )
+                if charges.dtype != np.uint16:
+                    charges = charges.view("<u2")
                 event_container.native_charge[
                     gain_id, self.nectarcam_service.pixel_ids
-                ] = unpacked_charge
+                ] = charges
 
     def fill_r0r1_camera_container(self, zfits_event):
         """
