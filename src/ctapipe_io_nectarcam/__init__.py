@@ -19,7 +19,6 @@ from astropy.time import Time
 from ctapipe.containers import (
     EventType,
     ObservationBlockContainer,
-    PixelStatusContainer,
     PointingMode,
     R0CameraContainer,
     R1CameraContainer,
@@ -751,9 +750,6 @@ class NectarCAMEventSource(EventSource):
         array_event.nectarcam.tel[self.tel_id].svc = self.nectarcam_service
         array_event.nectarcam.tel[self.tel_id].dst = self.nectarcam_datastream
 
-        # initialize general monitoring container
-        self.initialize_mon_container(array_event)
-
         # loop on events
         for count, event in enumerate(self.multi_file):
             array_event.count = count
@@ -770,9 +766,6 @@ class NectarCAMEventSource(EventSource):
 
             if self.trigger_information:
                 self.fill_trigger_info(array_event)
-
-            # fill general monitoring data
-            self.fill_mon_container_from_zfile(array_event, event)
 
             # gain select and calibrate to pe
             if self.r0_r1_calibrator.calibration_path is not None:  # and not bad_event:
@@ -1256,6 +1249,9 @@ class NectarCAMEventSource(EventSource):
                 (N_PIXELS, N_SAMPLES), fill, dtype=dtype
             )  # VIM : Replace full by empty ?
             reordered_waveform[expected_pixels] = waveform
+            # R1- and DL0-waveform data shape should be (n_channels, n_pixels,
+            # n_samples) from ctapipe v0.21 onwards:
+            reordered_waveform = reordered_waveform[np.newaxis, ...]
 
             reordered_selected_gain = np.full(N_PIXELS, -1, dtype=np.int8)
             reordered_selected_gain[expected_pixels] = selected_gain
@@ -1304,45 +1300,17 @@ class NectarCAMEventSource(EventSource):
         """
         r0, r1 = self.fill_r0r1_camera_container(zfits_event)
 
+        # Fill the R1 pixel status remapped onto the full camera array so that it
+        # matches the waveform (N_PIXELS), also for cameras where some modules /
+        # pixels are missing (fewer than N_PIXELS in the file). Missing pixels keep
+        # the default status (0).
+        if zfits_event.pixel_status is not None:
+            pixel_status = np.zeros(N_PIXELS, dtype=zfits_event.pixel_status.dtype)
+            pixel_status[self.nectarcam_service.pixel_ids] = zfits_event.pixel_status
+            r1.pixel_status = pixel_status.astype(np.uint8)
+
         array_event.r0.tel[self.tel_id] = r0
         array_event.r1.tel[self.tel_id] = r1
-
-    def initialize_mon_container(self, array_event):
-        """
-        Fill with MonitoringContainer.
-        For the moment, initialize only the PixelStatusContainer
-
-        """
-        container = array_event.mon
-        mon_camera_container = container.tel[self.tel_id]
-
-        # initialize the container
-        status_container = PixelStatusContainer()
-
-        shape = (N_GAINS, N_PIXELS)
-        status_container.hardware_failing_pixels = np.zeros(shape, dtype=bool)
-        status_container.pedestal_failing_pixels = np.zeros(shape, dtype=bool)
-        status_container.flatfield_failing_pixels = np.zeros(shape, dtype=bool)
-
-        mon_camera_container.pixel_status = status_container
-
-    def fill_mon_container_from_zfile(self, array_event, event):
-        """
-        Fill with MonitoringContainer.
-        For the moment, initialize only the PixelStatusContainer
-
-        """
-
-        status_container = array_event.mon.tel[self.tel_id].pixel_status
-
-        # reorder the array
-        pixel_status = np.zeros(
-            N_PIXELS, dtype=event.pixel_status.dtype
-        )  # pixel status is 8 bit
-        pixel_status[self.nectarcam_service.pixel_ids] = event.pixel_status
-        # According to A.1.5 of the R1 format, pixel is off/broken/missing
-        # if bit 2 and 3 are at 0.
-        status_container.hardware_failing_pixels[:] = (pixel_status & 0xC) == 0
 
 
 class LightNectarCAMEventSource(NectarCAMEventSource):
