@@ -3,7 +3,7 @@ channels:
   - conda-forge
   - default
 dependencies:
-  - ctapipe
+  - ctapipe=0.27.*
   - h5py
   - ipython
   - numba
