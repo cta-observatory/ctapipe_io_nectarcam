@@ -456,6 +456,17 @@ class LazyUnixTaiTime:
     def __array__(self, dtype=None):
         return np.asarray(self._resolve(), dtype=dtype)
 
+    def _as_time(self, other):
+        if isinstance(other, LazyUnixTaiTime):
+            return other._resolve()
+        return other
+
+    def __sub__(self, other):
+        return self._resolve() - self._as_time(other)
+
+    def __rsub__(self, other):
+        return self._as_time(other) - self._resolve()
+
 
 def time_from_unix_tai_ns(unix_tai_ns):
     """
