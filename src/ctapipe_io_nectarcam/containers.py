@@ -2,23 +2,28 @@
 Container structures for data that should be read or written to disk
 """
 
-from ctapipe.core import Container, Field, Map
 from ctapipe.containers import ArrayEventContainer
+from ctapipe.core import Container, Field, Map
 
 __all__ = [
-    'NectarCAMContainer',
-    'NectarCAMCameraContainer',
+    "NectarCAMContainer",
+    "NectarCAMCameraContainer",
 ]
+
 
 class NectarCAMDataStreamContainer(Container):
     """
     Container for the Fields that are from the DataStream information (new from v6)
     """
-    telescope_id = Field(-1,"telescope id")
-    sb_id = Field(-1,"Scheduling block ID")
-    obs_id = Field(-1,"Observation ID")
-    waveform_scale = Field(1.,"Scaling factor to apply to the waveform data from the EVB")
-    waveform_offset = Field(0.,"Offset to apply to the waveform data from the EVB")
+
+    telescope_id = Field(-1, "telescope id")
+    sb_id = Field(-1, "Scheduling block ID")
+    obs_id = Field(-1, "Observation ID")
+    waveform_scale = Field(
+        1.0, "Scaling factor to apply to the waveform data from the EVB"
+    )
+    waveform_offset = Field(0.0, "Offset to apply to the waveform data from the EVB")
+
 
 class NectarCAMServiceContainer(Container):
     """
@@ -42,17 +47,14 @@ class NectarCAMServiceContainer(Container):
     # pre_proc_algorithms = Field(None, "pre processing algorithms")
     module_ids = Field([], "module ids")
     num_modules = Field(-1, "number of modules")
-    ## Add new fields for the EVB v6 :
+    # Add new fields for the EVB v6 :
     num_channels = Field(-1, "number of channels")
-    calibration_service_id = Field(-1,"calibration service id")
-    tdp_type = Field([],"tdp type")
-    tdp_action = Field([],"tdp action")
-    ttype_pattern = Field([],"tdp type")
+    calibration_service_id = Field(-1, "calibration service id")
+    tdp_type = Field([], "tdp type")
+    tdp_action = Field([], "tdp action")
+    ttype_pattern = Field([], "tdp type")
 
-    run_id = Field(-1,"run number")
-
-
-
+    run_id = Field(-1, "run number")
 
 
 class NectarCAMEventContainer(Container):
@@ -68,8 +70,8 @@ class NectarCAMEventContainer(Container):
     ped_id = Field(None, "tel_event_id of the event used for pedestal substraction")
     module_status = Field([], "status of the modules")
     extdevices_presence = Field(None, "presence of data for external devices")
-    #tib_data = Field([], "TIB data array")
-    #cdts_data = Field([], "CDTS data array")
+    # tib_data = Field([], "TIB data array")
+    # cdts_data = Field([], "CDTS data array")
 
     tib_event_counter = Field(None, "TIB event counter")
     tib_pps_counter = Field(None, "TIB pps counter")
@@ -77,7 +79,7 @@ class NectarCAMEventContainer(Container):
     tib_stereo_pattern = Field(None, "TIB stereo pattern")
     tib_masked_trigger = Field(None, "TIB trigger mask")
 
-    ucts_event_counter =  Field(None, "UCTS event counter")
+    ucts_event_counter = Field(None, "UCTS event counter")
     ucts_pps_counter = Field(None, "UCTS pps counter")
     ucts_clock_counter = Field(None, "UCTS clock counter")
     ucts_timestamp = Field(None, "UCTS timestamp")
@@ -100,36 +102,43 @@ class NectarCAMEventContainer(Container):
     feb_ts1 = Field(None, "FEB TS1")
     feb_ts2_trig = Field(None, "FEB TS2 Trigger Shift")
     feb_ts2_pps = Field(None, "FEB TS2 PPS Shift")
-    trigger_pattern =  Field(None, "FEB L0 trigger pattern")
+    trigger_pattern = Field(None, "FEB L0 trigger pattern")
     native_charge = Field(None, "FEB native charge")
 
     # new in v6
-    first_cell_id = Field(None,'ID of the first NECTAr read cell')
+    first_cell_id = Field(None, "ID of the first NECTAr read cell")
+
 
 class NectarCAMCameraContainer(Container):
     """
     Container for Fields that are specific to each NectarCAM camera
     """
+
     evt = Field(NectarCAMEventContainer(), "NectarCAM specific event Information")
-    svc = Field(NectarCAMServiceContainer(), "NectarCAM specific camera_config "
-                                             "Information")
-    dst = Field(NectarCAMDataStreamContainer(), "NectarCAM specific datastream Information")
+    svc = Field(
+        NectarCAMServiceContainer(), "NectarCAM specific camera_config " "Information"
+    )
+    dst = Field(
+        NectarCAMDataStreamContainer(), "NectarCAM specific datastream Information"
+    )
 
 
 class NectarCAMContainer(Container):
     """
     Storage for the NectarCAMCameraContainer for each telescope
     """
+
     tels_with_data = Field([], "list of telescopes with data")
 
     # create the camera container
     tel = Field(
-        Map(NectarCAMCameraContainer),
-        "map of tel_id to NectarCAMCameraContainer")
+        Map(NectarCAMCameraContainer), "map of tel_id to NectarCAMCameraContainer"
+    )
 
 
 class NectarCAMDataContainer(ArrayEventContainer):
     """
     Data container including NectarCAM information
     """
+
     nectarcam = Field(NectarCAMContainer(), "NectarCAM specific Information")
