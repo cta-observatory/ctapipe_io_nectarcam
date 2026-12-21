@@ -451,6 +451,8 @@ class LazyUnixTaiTime:
         return self._time
 
     def __getattr__(self, name):
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
         return getattr(self._resolve(), name)
 
     def __array__(self, dtype=None):
